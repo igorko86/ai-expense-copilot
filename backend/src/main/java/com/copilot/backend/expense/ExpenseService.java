@@ -12,6 +12,7 @@ import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.ai.chat.messages.Message;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import java.time.LocalDate;
@@ -22,18 +23,42 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class ExpenseService {
-
-    private final ChatClient chatClient;
+    private final ChatClient smartCloudClient;
+    private final ChatClient fastCloudClient;
+    private final ChatClient localOllamaClient;
     private final ExpenseRepository expenseRepository;
     private final ExpenseTools expenseTools;
     private final VectorStore vectorStore;
     private final SecurityUtils securityUtils;
-
     // Зберігаємо історію повідомлень для кожного чату (chatId -> список повідомлень)
     private final Map<String, List<Message>> chatHistory = new ConcurrentHashMap<>();
+
+    public ExpenseService(
+            @Qualifier("smartCloudClient") ChatClient smartCloudClient,
+            @Qualifier("fastCloudClient") ChatClient fastCloudClient,
+            @Qualifier("localOllamaClient") ChatClient localOllamaClient,
+            ExpenseRepository expenseRepository,
+            ExpenseTools expenseTools,
+            VectorStore vectorStore,
+            SecurityUtils securityUtils
+    ) {
+        this.smartCloudClient = smartCloudClient;
+        this.fastCloudClient = fastCloudClient;
+        this.localOllamaClient = localOllamaClient;
+        this.expenseRepository = expenseRepository;
+        this.expenseTools = expenseTools;
+        this.vectorStore = vectorStore;
+        this.securityUtils = securityUtils;
+    }
+
+
+
+    // Допоміжний метод для вибору клієнта залежно від режиму ("cloud" або "local")
+    private ChatClient resolveClient(String provider) {
+        return "local".equalsIgnoreCase(provider) ? localOllamaClient : smartCloudClient;
+    }
 
     public List<Expense> parseAndSave(String rawText) {
         String today = LocalDate.now().toString();
@@ -50,7 +75,7 @@ public class ExpenseService {
                     : "Original text: '%s'. Your previous extraction was: %s. Fix it based on this feedback: %s"
                     .formatted(rawText, currentParsed, criticFeedback);
 
-            currentParsed = chatClient.prompt()
+            currentParsed = smartCloudClient.prompt()
                     .system("""
                             You are a financial data extraction assistant.
                             Extract the store/description and a list of ALL individual item prices into 'itemAmounts'.
@@ -63,7 +88,7 @@ public class ExpenseService {
                     .entity(ParsedExpenseDto.class);
 
             // 2. АГЕНТ-КРИТИК: перевіряє роботу першого агента
-            AuditResultDto audit = chatClient.prompt()
+            AuditResultDto audit = smartCloudClient.prompt()
                     .system("""
                             You are a strict financial auditor. Compare the original user text with the extracted JSON data.
                             Check if:
@@ -118,7 +143,7 @@ public class ExpenseService {
                         .build()
         );
         List<String> contentList = similarDocs.stream().map(Document::getText).toList();
-        return chatClient.prompt()
+        return smartCloudClient.prompt()
                 .system("""
                         You are a helpful personal finance assistant.
                         Use the provided tools to fetch real expense data from the database.
@@ -135,7 +160,7 @@ public class ExpenseService {
                 .content();
     }
 
-    public Flux<String> askAssistantStream(String chatId, String question) {
+    public Flux<String> askAssistantStream(String chatId, String question, String provider) {
         Long userId = securityUtils.getCurrentUserId();
         String scopedChatId = userId + ":" + chatId;
         // 2. Дістаємо історію поточного чату (беремо останні 10 повідомлень, щоб не переповнити контекст)
@@ -146,7 +171,7 @@ public class ExpenseService {
         // Додаємо нове питання користувача в історію
         history.add(new UserMessage(question));
         // 2. АГЕНТ-МАРШРУТИЗАТОР (ROUTER): визначає, який спеціаліст потрібен для цього запиту
-        RouteDecisionDto decision = chatClient.prompt()
+        RouteDecisionDto decision = fastCloudClient.prompt()
                 .system("""
                         You are a routing dispatcher in a multi-agent financial system.
                         Analyze the user's question and route it to the best specialist:
@@ -165,12 +190,12 @@ public class ExpenseService {
 
         // Буфер для збирання повної відповіді ШІ зі стріму, щоб зберегти її в історію
         StringBuilder fullResponseBuffer = new StringBuilder();
-
+        ChatClient activeClient = resolveClient(provider);
         // 3. ДЕЛЕГУВАННЯ ЗАДАЧІ КОНКРЕТНОМУ СПЕЦІАЛІСТУ (switch-конструкція Java 21)
         Flux<String> responseStream = switch (selectedAgent) {
-            case SQL_ANALYST -> runSqlAnalystAgent(question, recentHistory);
+            case SQL_ANALYST -> runSqlAnalystAgent(question, recentHistory, activeClient);
             case DOCUMENT_EXPERT -> runDocumentExpertAgent(question, recentHistory);
-            case GENERAL_ADVISOR -> runGeneralAdvisorAgent(question, recentHistory);
+            case GENERAL_ADVISOR -> runGeneralAdvisorAgent(question, recentHistory, activeClient);
         };
 
         // Повертаємо потік токенів на фронтенд і зберігаємо фінальну відповідь у пам'ять
@@ -181,7 +206,7 @@ public class ExpenseService {
     }
 
     // --- СПЕЦІАЛІСТ №1: SQL-Аналітик (має доступ ТІЛЬКИ до інструментів БД, без зайвого RAG-тексту) ---
-    private Flux<String> runSqlAnalystAgent(String question, List<Message> history) {
+    private Flux<String> runSqlAnalystAgent(String question, List<Message> history, ChatClient activeClient) {
         String lowerQuestion = question.toLowerCase();
         boolean isChartRequested = lowerQuestion.contains("графік")
                 || lowerQuestion.contains("діаграм")
@@ -192,7 +217,7 @@ public class ExpenseService {
                 ? "The user asked for a visual chart. You MUST append the exact token [RENDER_CHART] at the very end of your response."
                 : "Do NOT output [RENDER_CHART] under any circumstances.";
 
-        return chatClient.prompt()
+        return activeClient.prompt()
                 .system("""
                         You are a strict SQL Data Analyst.
                         Use the provided database tools to fetch exact expense figures. Never guess numbers.
@@ -221,7 +246,7 @@ public class ExpenseService {
                 .map(Document::getText)
                 .collect(Collectors.joining("\n---\n"));
 
-        return chatClient.prompt()
+        return fastCloudClient.prompt()
                 .system("""
                         You are a Document & RAG Specialist.
                         Answer the user's question based strictly on the uploaded PDF context below.
@@ -238,8 +263,8 @@ public class ExpenseService {
     }
 
     // --- СПЕЦІАЛІСТ №3: Загальний фінансовий радник (легкий та швидкий, без БД і без векторів) ---
-    private Flux<String> runGeneralAdvisorAgent(String question, List<Message> history) {
-        return chatClient.prompt()
+    private Flux<String> runGeneralAdvisorAgent(String question, List<Message> history, ChatClient activeClient) {
+        return activeClient.prompt()
                 .system("""
                         You are a friendly personal finance advisor.
                         Help the user with general budgeting advice or respond politely to greetings.

@@ -1,5 +1,7 @@
 package com.copilot.backend.expense;
 
+import com.copilot.backend.security.SecurityUtils;
+import com.copilot.backend.user.User;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -24,9 +26,6 @@ import static org.mockito.Mockito.when;
 class ExpenseServiceTest {
 
     @Mock(answer = Answers.RETURNS_DEEP_STUBS)
-    private ChatClient.Builder chatClientBuilder;
-
-    @Mock(answer = Answers.RETURNS_DEEP_STUBS)
     private ChatClient chatClient;
 
     @Mock
@@ -38,16 +37,22 @@ class ExpenseServiceTest {
     @Mock
     private VectorStore vectorStore;
 
+    @Mock
+    private SecurityUtils securityUtils;
+
     private ExpenseService expenseService;
 
     @BeforeEach
     void setUp() {
-        expenseService = new ExpenseService(chatClient, expenseRepository, expenseTools, vectorStore);
+        expenseService = new ExpenseService(chatClient,chatClient,chatClient, expenseRepository, expenseTools, vectorStore, securityUtils);
     }
 
     @Test
     void shouldParseAndSaveExpenseCorrectly() {
-        // 1. Arrange (Готуємо тестові дані для вкладеного DTO зі списком товарів)
+        // 1. Arrange
+        User mockUser = new User("test@example.com", "encoded-pass");
+        when(securityUtils.getCurrentUser()).thenReturn(mockUser);
+
         ExpenseItemDto item = new ExpenseItemDto(
                 "Silpo",
                 new BigDecimal("450.00"),
@@ -56,11 +61,8 @@ class ExpenseServiceTest {
                 LocalDate.of(2026, 11, 21)
         );
         ParsedExpenseDto mockDto = new ParsedExpenseDto(List.of(item));
-
-        // Готуємо позитивну відповідь від Агента-Критика, щоб цикл завершився на 1-й спробі
         AuditResultDto mockAudit = new AuditResultDto(true, "OK");
 
-        // Мокаємо виклик Агента-Виконавця
         when(chatClient.prompt()
                 .system(anyString())
                 .user(anyString())
@@ -68,7 +70,6 @@ class ExpenseServiceTest {
                 .entity(ParsedExpenseDto.class))
                 .thenReturn(mockDto);
 
-        // Мокаємо виклик Агента-Критика
         when(chatClient.prompt()
                 .system(anyString())
                 .user(anyString())
@@ -76,22 +77,20 @@ class ExpenseServiceTest {
                 .entity(AuditResultDto.class))
                 .thenReturn(mockAudit);
 
-        // Мокаємо масове збереження saveAll (повертаємо той самий список, який передали)
         when(expenseRepository.saveAll(anyList())).thenAnswer(invocation -> invocation.getArgument(0));
 
-        // 2. Act (Викликаємо наш метод)
+        // 2. Act
         List<Expense> results = expenseService.parseAndSave("Сільпо 450 грн");
 
-        // 3. Assert (Перевіряємо результат)
+        // 3. Assert
         assertNotNull(results);
-        assertEquals(1, results.size()); // Перевіряємо, що зберігся 1 елемент
+        assertEquals(1, results.size());
 
         Expense savedExpense = results.get(0);
         assertEquals("Silpo", savedExpense.getDescription());
         assertEquals(new BigDecimal("450.00"), savedExpense.getAmount());
         assertEquals("FOOD", savedExpense.getCategory());
 
-        // Перевіряємо, що викликався саме saveAll
         verify(expenseRepository).saveAll(anyList());
     }
 }

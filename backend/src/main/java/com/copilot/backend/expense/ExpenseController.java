@@ -31,8 +31,9 @@ public class ExpenseController {
 
     @GetMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<String> chatStream(@RequestParam String question,
-                                   @RequestParam(defaultValue = "default") String chatId) {
-        return expenseService.askAssistantStream(chatId, question);
+                                   @RequestParam(defaultValue = "default") String chatId,
+                                   @RequestParam(defaultValue = "cloud") String provider) {
+        return expenseService.askAssistantStream(chatId, question, provider);
     }
 
     @GetMapping

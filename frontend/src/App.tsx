@@ -20,6 +20,7 @@ export function App() {
   const { token, email, logout } = useAuth();
   const queryClient = useQueryClient();
   const [rawText, setRawText] = useState('');
+  const [provider, setProvider] = useState<'cloud' | 'local'>('cloud');
   const [isParsing, setIsParsing] = useState(false);
 
   const [messages, setMessages] = useState<{ role: 'user' | 'ai'; text: string }[]>([
@@ -93,7 +94,8 @@ export function App() {
         });
       },
       () => setIsChatLoading(false),
-      () => setIsChatLoading(false)
+      () => setIsChatLoading(false),
+      provider
     );
 }
 
@@ -122,6 +124,10 @@ export function App() {
 
   return (
     <div className="container">
+      <div>Current Provider: {provider}</div>
+      <button onClick={() => setProvider('local')}>local</button>
+      <button onClick={() => setProvider('cloud')}>cloud</button>
+
       <header className="header">
 
        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, padding: '12px 24px' }}>

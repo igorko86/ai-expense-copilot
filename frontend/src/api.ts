@@ -111,10 +111,11 @@ export async function streamAiAssistant(
   question: string,
   onChunk: (chunk: string) => void,
   onDone: () => void,
-  onError: () => void
+  onError: () => void,
+  provider: 'cloud' | 'local' = 'cloud'
 ) {
   try {
-    const params = new URLSearchParams({ question });
+    const params = new URLSearchParams({ question, provider });
     const response = await apiFetch(`${EXPENSES}/chat/stream?${params.toString()}`, {
       method: 'GET',
       headers: {

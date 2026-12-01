@@ -1,4 +1,13 @@
 spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+
+  config:
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:../.env[.properties]
+
   application:
     name: expense-copilot-backend
   logging:
@@ -31,14 +40,24 @@ spring:
 
   ai:
     ollama:
-      base-url: http://localhost:11434 # Стандартний порт локальної Ollama
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
       chat:
         options:
           model: llama3.2:latest # Вкажіть ту модель, яку завантажили
           temperature: 0.1 # Низька температура робить відповіді максимально точними для парсингу та JSON
       embedding:
         options:
-          model: mxbai-embed-large:latest # Модель для майбутнього RAG
+          model: mxbai-embed-large:latest
+
+    openai:
+      api-key: ${GEMINI_API_KEY:dummy-key-for-local}
+      base-url: https://googleapis.com
+      chat:
+        completions-path: /chat/completions
+        options:
+          model: gemini-2.5-flash
+          temperature: 0.2
+
     vectorstore:
       pgvector:
         index-type: HNSW
