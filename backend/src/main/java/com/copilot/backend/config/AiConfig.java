@@ -1,5 +1,6 @@
 package com.copilot.backend.config;
 
+import jakarta.annotation.PostConstruct;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.ollama.OllamaChatModel;
 import org.springframework.ai.openai.OpenAiChatModel;
@@ -8,6 +9,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
+import org.springframework.beans.factory.annotation.Value;
 
 @Configuration
 public class AiConfig {
@@ -15,7 +17,9 @@ public class AiConfig {
     @Bean
     @Primary
     @Qualifier("smartCloudClient")
-    public ChatClient smartCloudChatClient(OpenAiChatModel openAiChatModel) {
+    public ChatClient smartCloudChatClient(OpenAiChatModel openAiChatModel, @Value("${spring.ai.openai.api-key}") String apiKey) {
+        String masked = apiKey.length() > 6 ? apiKey.substring(0, 6) + "***" : apiKey;
+        System.out.println("🔑 GEMINI_API_KEY status: " + masked);
         return ChatClient.builder(openAiChatModel)
                 .defaultOptions(OpenAiChatOptions.builder()
                         .model("gemini-2.5-flash")
